@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian_black">#FF000000</color>
+    <color name="secondary_surface">#FF0A0A0A</color>
+    <color name="card_surface">#FF141414</color>
+    <color name="cyan_accent">#FF00D9FF</color>
+    <color name="blue_accent">#FF1677FF</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="icon_bg">#FF050915</color>
+</resources>

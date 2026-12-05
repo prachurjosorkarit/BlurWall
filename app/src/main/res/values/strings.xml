@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BlurWall</string>
+    <string name="app_tagline">Premium Wallpaper Blur Studio</string>
+    <string name="developer_name">Prachurjo Sorkar Porosh</string>
+    <string name="copyright_notice">© 2026 BlurWall</string>
+    <string name="version_label">Version 1.0.0</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_editor">Editor</string>
+    <string name="nav_favorites">Favorites</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home -->
+    <string name="home_welcome_title">Craft Liquid Glass Wallpapers</string>
+    <string name="home_welcome_subtitle">Transform any photo into an iOS-inspired blurred or depth wallpaper, 100% offline.</string>
+    <string name="home_start_editing">Start Editing</string>
+    <string name="home_full_blur_title">iOS Full Blur</string>
+    <string name="home_full_blur_desc">Frosted glass &amp; smooth Gaussian glow</string>
+    <string name="home_portrait_blur_title">Portrait Blur</string>
+    <string name="home_portrait_blur_desc">Subject-aware DSLR bokeh &amp; depth</string>
+    <string name="home_recent_wallpapers">Recent Projects</string>
+    <string name="home_recent_empty">No recent edits yet. Pick a photo or explore curated wallpapers.</string>
+
+    <!-- Explore -->
+    <string name="explore_title">Explore Studio</string>
+    <string name="explore_search_hint">Search wallpapers or effects…</string>
+    <string name="explore_categories">Wallpaper Categories</string>
+    <string name="explore_effects_library">Effects Library (20)</string>
+    <string name="explore_popular_presets">Popular Presets</string>
+    <string name="explore_wallpapers">Curated Wallpapers</string>
+
+    <!-- Editor -->
+    <string name="editor_select_photo">Pick Photo</string>
+    <string name="editor_undo">Undo</string>
+    <string name="editor_redo">Redo</string>
+    <string name="editor_save">Save</string>
+    <string name="editor_reset">Reset</string>
+    <string name="editor_apply">Apply</string>
+    <string name="editor_compare">Hold to Compare</string>
+    <string name="editor_mode_full">Full Blur</string>
+    <string name="editor_mode_portrait">Portrait</string>
+    <string name="editor_mode_depth">Depth</string>
+    <string name="editor_blur_intensity">Blur Intensity</string>
+
+    <!-- Wallpaper Preview -->
+    <string name="preview_title">Wallpaper Preview</string>
+    <string name="preview_lock_screen">Lock Screen</string>
+    <string name="preview_home_screen">Home Screen</string>
+    <string name="preview_apply_home">Apply to Home Screen</string>
+    <string name="preview_apply_lock">Apply to Lock Screen</string>
+    <string name="preview_apply_both">Apply to Both</string>
+    <string name="preview_depth_note">Clock depth overlap is simulated in preview; native lock-screen overlap depends on your Android launcher/OEM.</string>
+
+    <!-- Favorites -->
+    <string name="favorites_title">Favorites</string>
+    <string name="favorites_wallpapers">Saved &amp; Favorite Wallpapers</string>
+    <string name="favorites_effects">Favorite Effects</string>
+    <string name="favorites_empty">Tap the heart icon on any wallpaper or effect to save it here.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_privacy_summary">100% Offline • Zero Cloud Uploads • No Ads • No Account</string>
+    <string name="settings_about_title">About BlurWall</string>
+</resources>
