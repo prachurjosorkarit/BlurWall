@@ -49,8 +49,16 @@ private fun BlurWallStudioHost(viewModel: BlurWallViewModel) {
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val photoPicker = rememberLauncherForActivityResult(
+    val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.loadUserPhoto(uri)
+        }
+    }
+
+    val documentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             viewModel.loadUserPhoto(uri)
@@ -76,11 +84,15 @@ private fun BlurWallStudioHost(viewModel: BlurWallViewModel) {
                 state = uiState,
                 presets = viewModel.iosPresets,
                 settings = settings,
-                onPickPhoto = {
-                    photoPicker.launch(
+                onLaunchGalleryPicker = {
+                    galleryPicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
+                onLaunchDocumentPicker = {
+                    documentPicker.launch(arrayOf("image/*"))
+                },
+                onSelectRecentPicked = viewModel::loadRecentPickedPhoto,
                 onSelectStarter = viewModel::loadStarterDrawable,
                 onSelectPreset = viewModel::selectPreset,
                 onBlurChange = viewModel::updateBlurIntensity,

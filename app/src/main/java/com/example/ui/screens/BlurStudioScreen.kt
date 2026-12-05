@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,23 +23,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Compare
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +82,7 @@ import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.LiquidGlassCard
 import com.example.ui.theme.pressScale
 import com.example.viewmodel.PreviewOverlayMode
+import com.example.viewmodel.RecentPickedPhoto
 import com.example.viewmodel.SimpleBlurUiState
 import com.example.wallpaper.WallpaperTarget
 import kotlin.math.roundToInt
@@ -95,7 +93,9 @@ fun BlurStudioScreen(
     state: SimpleBlurUiState,
     presets: List<BlurEffectPreset>,
     settings: UserSettings,
-    onPickPhoto: () -> Unit,
+    onLaunchGalleryPicker: () -> Unit,
+    onLaunchDocumentPicker: () -> Unit,
+    onSelectRecentPicked: (RecentPickedPhoto) -> Unit,
     onSelectStarter: (Int, String) -> Unit,
     onSelectPreset: (BlurEffectPreset) -> Unit,
     onBlurChange: (Float) -> Unit,
@@ -109,6 +109,7 @@ fun BlurStudioScreen(
     onSelectQuality: (ImageQuality) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showPhotoPickerSheet by remember { mutableStateOf(false) }
     var showApplySheet by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
 
@@ -166,7 +167,7 @@ fun BlurStudioScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = onPickPhoto,
+                        onClick = { showPhotoPickerSheet = true },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color.White.copy(alpha = 0.12f),
                             contentColor = Color.White
@@ -179,7 +180,7 @@ fun BlurStudioScreen(
                             .testTag("studio_pick_photo_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
+                            painter = painterResource(R.drawable.ic_photo_library),
                             contentDescription = "Pick Photo",
                             tint = CyanAccent,
                             modifier = Modifier.size(17.dp)
@@ -231,7 +232,6 @@ fun BlurStudioScreen(
                     )
                 }
 
-                // Lock / Home Screen Realistic Overlay Preview
                 if (!state.showOriginalHold) {
                     when (state.previewOverlay) {
                         PreviewOverlayMode.CLEAN -> Unit
@@ -271,7 +271,7 @@ fun BlurStudioScreen(
                     }
                 }
 
-                if (state.isLoadingImage || state.isRendering || state.isSegmenting) {
+                if (state.isLoadingImage || state.isRendering) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -350,7 +350,7 @@ fun BlurStudioScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Rounded.Compare,
+                                painter = painterResource(R.drawable.ic_compare),
                                 contentDescription = "Hold to compare original",
                                 tint = if (state.showOriginalHold) Color.Black else Color.White,
                                 modifier = Modifier.size(15.dp)
@@ -379,7 +379,6 @@ fun BlurStudioScreen(
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // iOS Style Chips
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(vertical = 2.dp)
@@ -446,7 +445,7 @@ fun BlurStudioScreen(
                         )
                     }
 
-                    // Glass Dim Slider (for crisp icon legibility)
+                    // Glass Dim Slider
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -495,9 +494,10 @@ fun BlurStudioScreen(
                                 .testTag("studio_reset_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.RestartAlt,
+                                painter = painterResource(R.drawable.ic_reset),
                                 contentDescription = "Reset Blur",
-                                tint = Color.White
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
@@ -511,7 +511,7 @@ fun BlurStudioScreen(
                                 .testTag("studio_save_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Save,
+                                painter = painterResource(R.drawable.ic_save),
                                 contentDescription = null,
                                 modifier = Modifier.size(17.dp)
                             )
@@ -542,7 +542,7 @@ fun BlurStudioScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                             } else {
                                 Icon(
-                                    imageVector = Icons.Rounded.Wallpaper,
+                                    painter = painterResource(R.drawable.ic_wallpaper),
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -552,6 +552,143 @@ fun BlurStudioScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Custom In-App Photo Picker Sheet (Zero-Permission Play Policy Compliant)
+    if (showPhotoPickerSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPhotoPickerSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "BlurWall Photo Picker",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Pick any photo privately without broad storage permissions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            showPhotoPickerSheet = false
+                            onLaunchGalleryPicker()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = Color.Black),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .height(50.dp)
+                            .testTag("picker_gallery_button")
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_photo_library),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Gallery Photos", fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showPhotoPickerSheet = false
+                            onLaunchDocumentPicker()
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("picker_files_button")
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_folder),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Files")
+                    }
+                }
+
+                if (state.recentPickedPhotos.isNotEmpty()) {
+                    Text(
+                        text = "Recently Picked",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = CyanAccent
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(state.recentPickedPhotos, key = { it.id }) { item ->
+                            Box(
+                                modifier = Modifier
+                                    .width(86.dp)
+                                    .aspectRatio(0.72f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        showPhotoPickerSheet = false
+                                        onSelectRecentPicked(item)
+                                    }
+                            ) {
+                                Image(
+                                    bitmap = item.thumbnail.asImageBitmap(),
+                                    contentDescription = item.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Built-in Wallpapers",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = CyanAccent
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    starterSamples.forEach { (resId, label) ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(0.72f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                                .clickable {
+                                    showPhotoPickerSheet = false
+                                    onSelectStarter(resId, label)
+                                }
+                        ) {
+                            Image(
+                                painter = painterResource(resId),
+                                contentDescription = label,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
@@ -592,7 +729,7 @@ fun BlurStudioScreen(
                         .height(52.dp)
                         .testTag("apply_both_button")
                 ) {
-                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Home & Lock Screen", fontWeight = FontWeight.Bold)
                 }
@@ -798,10 +935,10 @@ private fun HomeOverlayPreview() {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                HomeIconTile(Icons.Rounded.PhotoCamera, "Camera", listOf(CyanAccent, BlueAccent))
-                HomeIconTile(Icons.Rounded.Palette, "Photos", listOf(Color(0xFF6366F1), CyanAccent))
+                HomeIconTile(Icons.Rounded.Home, "Home", listOf(CyanAccent, BlueAccent))
+                HomeIconTile(Icons.Rounded.Lock, "Vault", listOf(Color(0xFF6366F1), CyanAccent))
                 HomeIconTile(Icons.Rounded.Settings, "Settings", listOf(Color(0xFF334155), Color(0xFF64748B)))
-                HomeIconTile(Icons.Rounded.Wallpaper, "BlurWall", listOf(BlueAccent, CyanAccent))
+                HomeIconTile(Icons.Rounded.Notifications, "Alerts", listOf(BlueAccent, CyanAccent))
             }
         }
 

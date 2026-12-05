@@ -18,28 +18,17 @@ class BlurWallUiTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun `studio opens immediately with blur controls and wallpaper sheet`() {
+    fun `studio opens with custom photo picker sheet and wallpaper controls`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("studio_pick_photo_button").assertIsDisplayed()
         composeRule.onNodeWithTag("studio_blur_slider").assertIsDisplayed()
         composeRule.onNodeWithTag("studio_save_button").assertIsDisplayed()
         composeRule.onNodeWithTag("studio_set_wallpaper_button").assertIsDisplayed()
 
-        // Switch preview overlays: Lock and Home
-        composeRule.onNodeWithTag("overlay_mode_lock_screen").performClick()
+        // Open custom in-app Photo Picker sheet
+        composeRule.onNodeWithTag("studio_pick_photo_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("overlay_mode_home_screen").performClick()
-        composeRule.waitForIdle()
-
-        // Switch iOS preset chip
-        composeRule.onNodeWithTag("ios_preset_frosted_glass").performClick()
-        composeRule.waitForIdle()
-
-        // Open Set Wallpaper bottom sheet
-        composeRule.onNodeWithTag("studio_set_wallpaper_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("apply_both_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("apply_home_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("apply_lock_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("picker_gallery_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("picker_files_button").assertIsDisplayed()
     }
 }

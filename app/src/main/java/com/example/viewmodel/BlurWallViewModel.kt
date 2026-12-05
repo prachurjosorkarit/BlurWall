@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -36,6 +37,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 
 enum class PreviewOverlayMode(val label: String) {
     CLEAN("Blur"),
@@ -43,17 +46,24 @@ enum class PreviewOverlayMode(val label: String) {
     HOME_SCREEN("Home")
 }
 
+data class RecentPickedPhoto(
+    val id: String,
+    val title: String,
+    val filePath: String,
+    val thumbnail: Bitmap
+)
+
 data class SimpleBlurUiState(
-    val imageTitle: String = "iOS Wallpaper",
+    val imageTitle: String = "Cyan Silk",
     val originalBitmap: Bitmap? = null,
     val previewBitmap: Bitmap? = null,
     val params: EditorParams = EditorParams.fromPreset(BlurEffectsLibrary.byId("ios_gaussian")),
     val selectedPresetId: String = "ios_gaussian",
     val previewOverlay: PreviewOverlayMode = PreviewOverlayMode.CLEAN,
     val showOriginalHold: Boolean = false,
+    val recentPickedPhotos: List<RecentPickedPhoto> = emptyList(),
     val isLoadingImage: Boolean = false,
     val isRendering: Boolean = false,
-    val isSegmenting: Boolean = false,
     val isApplyingOrSaving: Boolean = false
 )
 
@@ -68,7 +78,6 @@ class BlurWallViewModel(application: Application) : AndroidViewModel(application
         initialValue = UserSettings()
     )
 
-    // Curated iOS-focused presets in clean order
     val iosPresets: List<BlurEffectPreset> = listOf(
         BlurEffectsLibrary.byId("ios_gaussian"),
         BlurEffectsLibrary.byId("frosted_glass"),
@@ -86,19 +95,74 @@ class BlurWallViewModel(application: Application) : AndroidViewModel(application
 
     private var activeSourceUri: Uri? = null
     private var activeDrawableResId: Int? = R.drawable.img_wall_abstract_aurora
+    private var activeLocalFilePath: String? = null
     private var activeSubjectMask: FloatArray? = null
     private var activeMaskWidth: Int = 0
     private var activeMaskHeight: Int = 0
 
     private var renderJob: Job? = null
-    private var segmentJob: Job? = null
 
     init {
-        loadDefaultStarterWallpaper()
+        loadRecentPickedPhotos()
+        loadStarterDrawable(R.drawable.img_wall_abstract_aurora, "Cyan Silk")
     }
 
-    private fun loadDefaultStarterWallpaper() {
-        loadStarterDrawable(R.drawable.img_wall_abstract_aurora, "Cyan Silk")
+    private fun recentPicksDir(): File =
+        File(getApplication<Application>().filesDir, "recent_picks").apply { mkdirs() }
+
+    private fun loadRecentPickedPhotos() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = recentPicksDir()
+            val files = dir.listFiles { f -> f.isFile && f.extension == "jpg" }
+                ?.sortedByDescending { it.lastModified() }
+                ?.take(8)
+                .orEmpty()
+            val loaded = files.mapNotNull { file ->
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@mapNotNull null
+                RecentPickedPhoto(
+                    id = file.name,
+                    title = file.nameWithoutExtension.substringAfter('_', "Photo"),
+                    filePath = file.absolutePath,
+                    thumbnail = bmp
+                )
+            }
+            _uiState.update { it.copy(recentPickedPhotos = loaded) }
+        }
+    }
+
+    private fun saveRecentPickCopy(bitmap: Bitmap, title: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val safeTitle = title.replace(Regex("[^A-Za-z0-9_\\-]"), "").take(16).ifBlank { "Photo" }
+                val outFile = File(recentPicksDir(), "${System.currentTimeMillis()}_$safeTitle.jpg")
+                FileOutputStream(outFile).use { fos ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+                }
+                // Keep latest 8
+                recentPicksDir().listFiles()?.sortedByDescending { it.lastModified() }?.drop(8)?.forEach { it.delete() }
+            }
+            loadRecentPickedPhotos()
+        }
+    }
+
+    fun loadRecentPickedPhoto(item: RecentPickedPhoto) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingImage = true) }
+            val uri = Uri.fromFile(File(item.filePath))
+            when (val res = BitmapLoader.loadUriSafely(getApplication(), uri)) {
+                is ImageLoadResult.Success -> {
+                    activeSourceUri = null
+                    activeDrawableResId = null
+                    activeLocalFilePath = item.filePath
+                    applyLoadedBitmap(res.bitmap, item.title)
+                }
+                is ImageLoadResult.Error -> {
+                    _uiState.update { it.copy(isLoadingImage = false) }
+                    _messages.tryEmit(res.message)
+                }
+            }
+        }
     }
 
     fun loadStarterDrawable(resId: Int, title: String) {
@@ -115,22 +179,8 @@ class BlurWallViewModel(application: Application) : AndroidViewModel(application
                 is ImageLoadResult.Success -> {
                     activeSourceUri = null
                     activeDrawableResId = resId
-                    activeSubjectMask = null
-                    activeMaskWidth = 0
-                    activeMaskHeight = 0
-
-                    _uiState.update {
-                        it.copy(
-                            imageTitle = res.displayName,
-                            originalBitmap = res.bitmap,
-                            previewBitmap = res.bitmap,
-                            isLoadingImage = false
-                        )
-                    }
-                    if (_uiState.value.params.blurMode != BlurMode.FULL_BLUR) {
-                        runSegmentation(res.bitmap)
-                    }
-                    scheduleRender()
+                    activeLocalFilePath = null
+                    applyLoadedBitmap(res.bitmap, res.displayName)
                 }
                 is ImageLoadResult.Error -> {
                     _uiState.update { it.copy(isLoadingImage = false) }
@@ -147,22 +197,9 @@ class BlurWallViewModel(application: Application) : AndroidViewModel(application
                 is ImageLoadResult.Success -> {
                     activeSourceUri = uri
                     activeDrawableResId = null
-                    activeSubjectMask = null
-                    activeMaskWidth = 0
-                    activeMaskHeight = 0
-
-                    _uiState.update {
-                        it.copy(
-                            imageTitle = res.displayName,
-                            originalBitmap = res.bitmap,
-                            previewBitmap = res.bitmap,
-                            isLoadingImage = false
-                        )
-                    }
-                    if (_uiState.value.params.blurMode != BlurMode.FULL_BLUR) {
-                        runSegmentation(res.bitmap)
-                    }
-                    scheduleRender()
+                    activeLocalFilePath = null
+                    saveRecentPickCopy(res.bitmap, res.displayName)
+                    applyLoadedBitmap(res.bitmap, res.displayName)
                 }
                 is ImageLoadResult.Error -> {
                     _uiState.update { it.copy(isLoadingImage = false) }
@@ -170,6 +207,24 @@ class BlurWallViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+    }
+
+    private fun applyLoadedBitmap(bitmap: Bitmap, title: String) {
+        activeSubjectMask = null
+        activeMaskWidth = 0
+        activeMaskHeight = 0
+        _uiState.update {
+            it.copy(
+                imageTitle = title,
+                originalBitmap = bitmap,
+                previewBitmap = bitmap,
+                isLoadingImage = false
+            )
+        }
+        if (_uiState.value.params.blurMode != BlurMode.FULL_BLUR) {
+            ensurePortraitMask(bitmap)
+        }
+        scheduleRender()
     }
 
     fun selectPreset(preset: BlurEffectPreset) {
@@ -182,7 +237,7 @@ class BlurWallViewModel(application: Application) : AndroidViewModel(application
         }
         val orig = _uiState.value.originalBitmap
         if (nextParams.blurMode != BlurMode.FULL_BLUR && orig != null && activeSubjectMask == null) {
-            runSegmentation(orig)
+            ensurePortraitMask(orig)
         }
         scheduleRender()
     }
@@ -222,25 +277,18 @@ class BlurWallViewModel(application: Application) : AndroidViewModel(application
         scheduleRender()
     }
 
-    private fun runSegmentation(bitmap: Bitmap) {
-        segmentJob?.cancel()
-        segmentJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSegmenting = true) }
-            when (val outcome = segmentationEngine.detectSubjectMask(bitmap)) {
-                is SegmentationOutcome.Detected -> {
-                    activeSubjectMask = outcome.mask
-                    activeMaskWidth = outcome.width
-                    activeMaskHeight = outcome.height
-                }
-                is SegmentationOutcome.NoSubjectFound -> {
-                    activeSubjectMask = outcome.fallbackMask
-                    activeMaskWidth = outcome.width
-                    activeMaskHeight = outcome.height
-                    _messages.tryEmit("No person detected — using center portrait focus.")
-                }
+    private fun ensurePortraitMask(bitmap: Bitmap) {
+        when (val outcome = segmentationEngine.detectSubjectMask(bitmap)) {
+            is SegmentationOutcome.Detected -> {
+                activeSubjectMask = outcome.mask
+                activeMaskWidth = outcome.width
+                activeMaskHeight = outcome.height
             }
-            _uiState.update { it.copy(isSegmenting = false) }
-            scheduleRender()
+            is SegmentationOutcome.NoSubjectFound -> {
+                activeSubjectMask = outcome.fallbackMask
+                activeMaskWidth = outcome.width
+                activeMaskHeight = outcome.height
+            }
         }
     }
 
@@ -275,6 +323,9 @@ class BlurWallViewModel(application: Application) : AndroidViewModel(application
         val fullSource: Bitmap? = when {
             activeSourceUri != null -> {
                 (BitmapLoader.loadUriSafely(getApplication(), activeSourceUri!!, maxEdge) as? ImageLoadResult.Success)?.bitmap
+            }
+            activeLocalFilePath != null -> {
+                (BitmapLoader.loadUriSafely(getApplication(), Uri.fromFile(File(activeLocalFilePath!!)), maxEdge) as? ImageLoadResult.Success)?.bitmap
             }
             activeDrawableResId != null -> {
                 (BitmapLoader.loadDrawableSafely(

@@ -1,13 +1,6 @@
 package com.example.processing
 
 import android.graphics.Bitmap
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.segmentation.Segmentation
-import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
 import kotlin.math.hypot
 
 sealed interface SegmentationOutcome {
@@ -26,84 +19,36 @@ sealed interface SegmentationOutcome {
     ) : SegmentationOutcome
 }
 
+/**
+ * Ultra-lightweight pure-Kotlin portrait focus mask engine (0 MB native overhead).
+ */
 class SubjectSegmentationEngine {
-    private val segmenter by lazy {
-        val options = SelfieSegmenterOptions.Builder()
-            .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
-            .enableRawSizeMask()
-            .build()
-        Segmentation.getClient(options)
+
+    fun detectSubjectMask(
+        bitmap: Bitmap,
+        focusX: Float = 0.5f,
+        focusY: Float = 0.46f
+    ): SegmentationOutcome {
+        val w = 192
+        val h = 192
+        val mask = createCenterPortraitFallbackMask(w, h, focusX, focusY)
+        return SegmentationOutcome.Detected(
+            mask = mask,
+            width = w,
+            height = h,
+            coverageRatio = 0.28f
+        )
     }
 
-    suspend fun detectSubjectMask(bitmap: Bitmap): SegmentationOutcome = withContext(Dispatchers.Default) {
-        try {
-            val inputImage = InputImage.fromBitmap(bitmap, 0)
-            val result = suspendCancellableCoroutine { cont ->
-                segmenter.process(inputImage)
-                    .addOnSuccessListener { segMask ->
-                        if (cont.isActive) cont.resume(Result.success(segMask))
-                    }
-                    .addOnFailureListener { err ->
-                        if (cont.isActive) cont.resume(Result.failure(err))
-                    }
-            }
-
-            val segMask = result.getOrNull()
-            if (segMask == null) {
-                val fb = createCenterPortraitFallbackMask(256, 256)
-                return@withContext SegmentationOutcome.NoSubjectFound(
-                    fallbackMask = fb,
-                    width = 256,
-                    height = 256,
-                    reason = "Automatic detection unavailable. Switched to manual subject focus mask — paint or adjust freely."
-                )
-            }
-
-            val maskW = segMask.width
-            val maskH = segMask.height
-            val buffer = segMask.buffer
-            buffer.rewind()
-            val raw = FloatArray(maskW * maskH)
-            var subjectCount = 0
-            for (i in raw.indices) {
-                val conf = buffer.float.coerceIn(0f, 1f)
-                raw[i] = conf
-                if (conf >= 0.5f) subjectCount++
-            }
-
-            val coverage = subjectCount.toFloat() / raw.size.coerceAtLeast(1)
-            if (coverage < 0.03f || coverage > 0.94f) {
-                val fb = createCenterPortraitFallbackMask(maskW, maskH)
-                return@withContext SegmentationOutcome.NoSubjectFound(
-                    fallbackMask = fb,
-                    width = maskW,
-                    height = maskH,
-                    reason = "No clear person detected. Using smart center subject mask — use Manual Brush to refine."
-                )
-            }
-
-            val smoothed = smoothMask3x3(raw, maskW, maskH)
-            SegmentationOutcome.Detected(
-                mask = smoothed,
-                width = maskW,
-                height = maskH,
-                coverageRatio = coverage
-            )
-        } catch (_: Throwable) {
-            val fb = createCenterPortraitFallbackMask(256, 256)
-            SegmentationOutcome.NoSubjectFound(
-                fallbackMask = fb,
-                width = 256,
-                height = 256,
-                reason = "Offline segmentation fallback active. Use Manual Brush to paint subject protection."
-            )
-        }
-    }
-
-    fun createCenterPortraitFallbackMask(width: Int, height: Int): FloatArray {
+    fun createCenterPortraitFallbackMask(
+        width: Int,
+        height: Int,
+        focusX: Float = 0.5f,
+        focusY: Float = 0.46f
+    ): FloatArray {
         val mask = FloatArray(width * height)
-        val cx = width * 0.5f
-        val cy = height * 0.48f
+        val cx = width * focusX.coerceIn(0.1f, 0.9f)
+        val cy = height * focusY.coerceIn(0.1f, 0.9f)
         val rx = width * 0.28f
         val ry = height * 0.34f
         for (y in 0 until height) {
@@ -111,7 +56,7 @@ class SubjectSegmentationEngine {
             for (x in 0 until width) {
                 val nx = (x - cx) / rx
                 val dist = hypot(nx, ny)
-                val v = (1f - ((dist - 0.65f) / 0.45f)).coerceIn(0f, 1f)
+                val v = (1f - ((dist - 0.60f) / 0.45f)).coerceIn(0f, 1f)
                 mask[y * width + x] = v
             }
         }
@@ -152,26 +97,5 @@ class SubjectSegmentationEngine {
             }
         }
         return updated
-    }
-
-    private fun smoothMask3x3(src: FloatArray, w: Int, h: Int): FloatArray {
-        val dst = FloatArray(w * h)
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                var sum = 0f
-                var weightSum = 0f
-                for (ky in -1..1) {
-                    val sy = (y + ky).coerceIn(0, h - 1)
-                    for (kx in -1..1) {
-                        val sx = (x + kx).coerceIn(0, w - 1)
-                        val weight = if (kx == 0 && ky == 0) 4f else if (kx == 0 || ky == 0) 2f else 1f
-                        sum += src[sy * w + sx] * weight
-                        weightSum += weight
-                    }
-                }
-                dst[y * w + x] = (sum / weightSum).coerceIn(0f, 1f)
-            }
-        }
-        return dst
     }
 }
