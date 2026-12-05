@@ -197,7 +197,7 @@ class BlurWallViewModel(application: Application) : AndroidViewModel(application
                 is ImageLoadResult.Success -> {
                     activeSourceUri = uri
                     activeDrawableResId = null
-                    activeLocalFilePath = null
+                    activeLocalFilePath = res.localWorkingPath
                     saveRecentPickCopy(res.bitmap, res.displayName)
                     applyLoadedBitmap(res.bitmap, res.displayName)
                 }
@@ -320,12 +320,13 @@ class BlurWallViewModel(application: Application) : AndroidViewModel(application
         val settings = userSettings.value
         val maxEdge = BitmapLoader.recommendedExportMaxEdge(getApplication(), settings.exportResolution)
 
+        val localFile = activeLocalFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
         val fullSource: Bitmap? = when {
+            localFile != null -> {
+                (BitmapLoader.loadUriSafely(getApplication(), Uri.fromFile(localFile), maxEdge) as? ImageLoadResult.Success)?.bitmap
+            }
             activeSourceUri != null -> {
                 (BitmapLoader.loadUriSafely(getApplication(), activeSourceUri!!, maxEdge) as? ImageLoadResult.Success)?.bitmap
-            }
-            activeLocalFilePath != null -> {
-                (BitmapLoader.loadUriSafely(getApplication(), Uri.fromFile(File(activeLocalFilePath!!)), maxEdge) as? ImageLoadResult.Success)?.bitmap
             }
             activeDrawableResId != null -> {
                 (BitmapLoader.loadDrawableSafely(

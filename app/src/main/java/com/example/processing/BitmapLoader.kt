@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -24,6 +25,8 @@ import com.example.model.ProceduralWallpaperStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 
 sealed interface ImageLoadResult {
@@ -32,7 +35,8 @@ sealed interface ImageLoadResult {
         val displayName: String,
         val sourceUri: String,
         val originalWidth: Int,
-        val originalHeight: Int
+        val originalHeight: Int,
+        val localWorkingPath: String? = null
     ) : ImageLoadResult
 
     data class Error(val message: String) : ImageLoadResult
@@ -82,62 +86,138 @@ object BitmapLoader {
         maxEdgePx: Int = recommendedPreviewMaxEdge(context)
     ): ImageLoadResult = withContext(Dispatchers.IO) {
         try {
-            val mimeType = context.contentResolver.getType(uri)
-            if (mimeType != null && !mimeType.startsWith("image/")) {
+            val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+            if (mimeType != null && mimeType != "*/*" && !mimeType.startsWith("image/")) {
                 return@withContext ImageLoadResult.Error("Unsupported file format ($mimeType). Please pick a JPEG, PNG, or WebP photo.")
             }
 
-            // 1. Bounds pass
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: return@withContext ImageLoadResult.Error("Unable to open selected image. The file may have been moved or removed.")
+            // Resolve to a local readable file (single stream copy for content:// URIs prevents expired grants & single-use stream failures)
+            val workingFile = resolveWorkingImageFile(context, uri)
+                ?: return@withContext ImageLoadResult.Error("Unable to open selected image. The file may have been moved or removed.")
 
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                return@withContext ImageLoadResult.Error("Invalid or corrupted image file.")
+            if (!workingFile.exists() || workingFile.length() <= 0L) {
+                return@withContext ImageLoadResult.Error("Invalid or empty image file.")
             }
 
-            // 2. EXIF orientation
-            val orientation = context.contentResolver.openInputStream(uri)?.use { stream ->
-                runCatching {
-                    ExifInterface(stream).getAttributeInt(
+            // 1. Bounds pass (decodeFile returns null when inJustDecodeBounds = true — check outWidth/outHeight instead)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(workingFile.absolutePath, bounds)
+
+            var originalWidth = bounds.outWidth
+            var originalHeight = bounds.outHeight
+
+            val scaledBitmap: Bitmap = if (originalWidth > 0 && originalHeight > 0) {
+                // 2. EXIF orientation
+                val orientation = runCatching {
+                    ExifInterface(workingFile.absolutePath).getAttributeInt(
                         ExifInterface.TAG_ORIENTATION,
                         ExifInterface.ORIENTATION_NORMAL
                     )
                 }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-            } ?: ExifInterface.ORIENTATION_NORMAL
 
-            // 3. Memory-safe inSampleSize
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxEdgePx)
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+                // 3. Memory-safe inSampleSize decode
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = calculateInSampleSize(originalWidth, originalHeight, maxEdgePx)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val decoded = BitmapFactory.decodeFile(workingFile.absolutePath, decodeOpts)
+                    ?: return@withContext ImageLoadResult.Error("Failed to decode image bitmap.")
+
+                val rotated = applyExifOrientation(decoded, orientation)
+                if (rotated !== decoded) decoded.recycle()
+
+                val scaled = downscaleIfNeeded(rotated, maxEdgePx)
+                if (scaled !== rotated) rotated.recycle()
+                scaled
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                // Fallback for HEIF/HEIC/AVIF or container formats decoded via ImageDecoder on Android 9+
+                var decodedW = 0
+                var decodedH = 0
+                val source = ImageDecoder.createSource(workingFile)
+                val decoded = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decodedW = info.size.width
+                    decodedH = info.size.height
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = true
+                    val sample = calculateInSampleSize(decodedW, decodedH, maxEdgePx)
+                    if (sample > 1) {
+                        decoder.setTargetSampleSize(sample)
+                    }
+                }
+                if (decodedW <= 0 || decodedH <= 0) {
+                    return@withContext ImageLoadResult.Error("Invalid or corrupted image file.")
+                }
+                originalWidth = decodedW
+                originalHeight = decodedH
+                val scaled = downscaleIfNeeded(decoded, maxEdgePx)
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            } else {
+                return@withContext ImageLoadResult.Error("Invalid or corrupted image file.")
             }
-            val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: return@withContext ImageLoadResult.Error("Failed to decode image bitmap.")
-
-            val rotated = applyExifOrientation(decoded, orientation)
-            if (rotated !== decoded) decoded.recycle()
-
-            val scaled = downscaleIfNeeded(rotated, maxEdgePx)
-            if (scaled !== rotated) rotated.recycle()
 
             val fileName = resolveDisplayName(context, uri)
             ImageLoadResult.Success(
-                bitmap = scaled,
+                bitmap = scaledBitmap,
                 displayName = fileName,
                 sourceUri = uri.toString(),
-                originalWidth = bounds.outWidth,
-                originalHeight = bounds.outHeight
+                originalWidth = originalWidth,
+                originalHeight = originalHeight,
+                localWorkingPath = workingFile.absolutePath
             )
         } catch (_: OutOfMemoryError) {
             System.gc()
             ImageLoadResult.Error("Device memory is low for this image size. Try lowering Export Resolution in Settings.")
         } catch (_: SecurityException) {
             ImageLoadResult.Error("Storage access expired for this photo. Please re-select it using Pick Photo.")
+        } catch (_: FileNotFoundException) {
+            ImageLoadResult.Error("Unable to open selected image. The file may have been moved or removed.")
         } catch (e: Exception) {
             ImageLoadResult.Error("Could not load image: ${e.localizedMessage ?: "Unknown error"}")
         }
+    }
+
+    private fun resolveWorkingImageFile(context: Context, uri: Uri): File? {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val file = uri.path?.let { File(it) }
+            return file?.takeIf { it.exists() && it.isFile && it.canRead() }
+        }
+
+        val targetFile = File(context.cacheDir, "active_source_photo")
+        val tempFile = File(context.cacheDir, "active_source_photo.tmp")
+
+        val copied = runCatching {
+            val stream = context.contentResolver.openInputStream(uri)
+            if (stream != null) {
+                stream.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        input.copyTo(output, bufferSize = 16 * 1024)
+                    }
+                }
+                true
+            } else {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    FileInputStream(pfd.fileDescriptor).use { input ->
+                        FileOutputStream(tempFile).use { output ->
+                            input.copyTo(output, bufferSize = 16 * 1024)
+                        }
+                    }
+                    true
+                } ?: false
+            }
+        }.getOrElse { err ->
+            tempFile.delete()
+            if (err is SecurityException || err is FileNotFoundException) throw err
+            false
+        }
+
+        if (!copied || !tempFile.exists() || tempFile.length() <= 0L) {
+            tempFile.delete()
+            return null
+        }
+
+        if (targetFile.exists()) targetFile.delete()
+        return if (tempFile.renameTo(targetFile)) targetFile else tempFile
     }
 
     suspend fun loadDrawableSafely(
